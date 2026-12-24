@@ -93,5 +93,5 @@ bc1pqac2n5rylc58gdx9envwjw4dy8xv49gwvwtc62ejkzh5w5cfcj2qv7trgz
 
 Solana (SOL)
 ```
-3Yqyu1q5rcZHt2R5sN6HjaSj9T7Bpjp1vougx992fbjx
+5QkXyuhaXzF1hgHCHhE4RmPAWwAVwJ2ayGwm5DRsu3Da
 ```
