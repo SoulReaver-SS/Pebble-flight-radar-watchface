@@ -46,6 +46,7 @@
 #define P_HR 11
 #define P_STEPS 12
 #define P_RANGE_LABEL 13
+#define P_LIGHT 14
 
 typedef struct {
   int16_t x, y;      // 4 m units from map anchor, y north
@@ -88,7 +89,7 @@ static uint8_t s_trails[TRAIL_MAX];
 static uint16_t s_trails_len;
 
 static int s_road_style = 1;  // 0 solid, 1 dithered, 2 hidden
-static int s_show_ring = 1;
+static int s_show_ring = 0;
 static int s_interval = 60;  // background refresh, minutes (0 = off)
 static int s_radius_nm = 10;
 static int s_touch_zoom = 1;  // 0 off, 1 swipe up = in, 2 down = in, 3 right = in, 4 left = in
@@ -112,8 +113,8 @@ static GPath *s_jet, *s_heavy, *s_light, *s_other;
 static char s_sel_cs[9];
 static time_t s_sel_time;
 static GPoint s_touch_start, s_touch_last;
-#define LIGHT_MS 10000
 static AppTimer *s_light_timer;
+static int s_light_secs = 10;  // backlight hold after a wrist flick; 0 = leave it to the system
 static void light_hold(void);
 static bool s_touch_moved;
 
@@ -400,6 +401,65 @@ static void draw_trails(GContext *ctx, GRect b) {
   }
 }
 
+static int text_w(const char *t, GFont f);
+
+static bool boxes_overlap(GRect a, GRect b) {
+  return a.origin.x < b.origin.x + b.size.w && b.origin.x < a.origin.x + a.size.w &&
+         a.origin.y < b.origin.y + b.size.h && b.origin.y < a.origin.y + a.size.h;
+}
+
+// Callsign labels (5 nm and closer), drawn after every plane and the brackets. A label sits to the
+// upper right of its plane (the selected plane's goes outside its brackets), flips to the left if it
+// would run into the brackets, the corner status, the range label, another label or the screen
+// edge, and is skipped if both sides collide. The selected plane is labelled first.
+#define LABEL_AVOID 24
+static void draw_labels(GContext *ctx, GRect b, int32_t age, int sel, int br) {
+  GRect avoid[LABEL_AVOID];
+  int n = 0;
+  if (sel >= 0) {
+    GPoint sc = plane_pos(b, &s_planes[sel], age);
+    avoid[n++] = GRect(sc.x - br - 1, sc.y - br - 1, 2 * br + 3, 2 * br + 3);
+  }
+  avoid[n++] = GRect(b.size.w - 56, TOP_H, 56, 16);  // source + plane count corner
+  if (s_range_label) {
+    int32_t r = (int32_t)s_radius_nm * 18520 / s_mpp10;
+    int32_t a = TRIG_MAX_ANGLE / 8;
+    avoid[n++] = GRect(map_cx(b) + (int16_t)(sin_lookup(a) * r / TRIG_MAX_RATIO) + 2,
+                       map_cy(b) - (int16_t)(cos_lookup(a) * r / TRIG_MAX_RATIO) - 9, 30, 10);
+  }
+  graphics_context_set_text_color(ctx, GColorLightGray);
+  for (int o = -1; o < s_plane_count; o++) {
+    int i = (o < 0) ? sel : o;           // selected plane first, then nearest outward
+    if (i < 0 || (o >= 0 && i == sel)) { continue; }
+    const Plane *p = &s_planes[i];
+    if (!p->cs[0]) { continue; }
+    GPoint c = plane_pos(b, p, age);
+    if (c.x < 0 || c.y < TOP_H || c.x > b.size.w || c.y > b.size.h - BOT_H) { continue; }
+    int tw = text_w(p->cs, s_font_tiny);
+    int off = (i == sel) ? br + 3 : 10;          // clear of the plane (and its brackets)
+    int up = (i == sel) ? br + 8 : 14;
+    GRect right = GRect(c.x + off, c.y - up, tw, 14), left = GRect(c.x - off - tw, c.y - up, tw, 14);
+    GRect *pick = NULL;
+    for (int side = 0; side < 2 && !pick; side++) {
+      GRect *cand = side ? &left : &right;
+      // glyphs fill roughly rows +3..+11 of the 14 px text box
+      GRect ink = GRect(cand->origin.x, cand->origin.y + 3, cand->size.w, 9);
+      bool hit = ink.origin.y < TOP_H || ink.origin.y + ink.size.h > b.size.h - BOT_H ||
+                 ink.origin.x < 1 || ink.origin.x + ink.size.w > b.size.w - 1;
+      for (int k = 0; k < n && !hit; k++) {
+        if (k == 0 && sel >= 0 && i == sel) { continue; }  // its own brackets are already cleared
+        hit = boxes_overlap(ink, avoid[k]);
+      }
+      if (!hit) { pick = cand; }
+    }
+    if (pick) {
+      graphics_draw_text(ctx, p->cs, s_font_tiny, GRect(pick->origin.x, pick->origin.y, tw + 4, 14),
+                         GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+      if (n < LABEL_AVOID) { avoid[n++] = GRect(pick->origin.x - 2, pick->origin.y + 2, pick->size.w + 4, 11); }
+    }
+  }
+}
+
 static void draw_planes(GContext *ctx, GRect b) {
   int32_t age = (int32_t)(time(NULL) - s_planes_time);
   int sel = selected_index();
@@ -430,11 +490,6 @@ static void draw_planes(GContext *ctx, GRect b) {
       gpath_draw_filled(ctx, path);
       gpath_draw_outline(ctx, path); // keeps thin wings solid after rotation
     }
-    if (s_labels && s_radius_nm <= 5 && p->cs[0]) {
-      graphics_context_set_text_color(ctx, GColorLightGray);
-      graphics_draw_text(ctx, p->cs, s_font_tiny, GRect(c.x + 8, c.y - 14, 60, 14),
-                         GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    }
     if (i == sel) {
       // Target brackets: white on the nearest aircraft, orange on one you tapped.
       graphics_context_set_stroke_color(ctx, s_sel_cs[0] ? GColorOrange : GColorWhite);
@@ -448,6 +503,7 @@ static void draw_planes(GContext *ctx, GRect b) {
       }
     }
   }
+  if (s_labels && s_radius_nm <= 5) { draw_labels(ctx, b, age, sel, small ? 8 : 11); }
 }
 
 static void draw_user(GContext *ctx, GRect b) {
@@ -518,20 +574,35 @@ static int text_w(const char *txt, GFont font) {
 }
 
 // Arrow pointing from the user toward a direction vector (y north), centered on ac.
+// Generated by tools/arrows.py: [direction/22.5 clockwise from north][row], bit x = column x, 13x13 centered on (6,6).
+static const uint16_t ARROW_BITS[16][13] = {
+  {0x0060, 0x00f0, 0x00f0, 0x01f8, 0x03fc, 0x0060, 0x0060, 0x0060, 0x0060, 0x0060, 0x0060, 0x0060, 0x0000},
+  {0x0100, 0x0380, 0x07c0, 0x0fe0, 0x01b0, 0x0180, 0x00c0, 0x00c0, 0x0060, 0x0060, 0x0030, 0x0030, 0x0000},
+  {0x0000, 0x0000, 0x03f0, 0x03e0, 0x03c0, 0x03e0, 0x0370, 0x0238, 0x001c, 0x000e, 0x0004, 0x0000, 0x0000},
+  {0x0000, 0x0200, 0x0600, 0x0e00, 0x1f80, 0x0fe0, 0x0678, 0x031e, 0x0106, 0x0000, 0x0000, 0x0000, 0x0000},
+  {0x0000, 0x0000, 0x0100, 0x0300, 0x0f00, 0x1ffe, 0x1ffe, 0x0f00, 0x0300, 0x0100, 0x0000, 0x0000, 0x0000},
+  {0x0000, 0x0000, 0x0000, 0x0000, 0x0106, 0x031e, 0x0678, 0x0fe0, 0x1f80, 0x0e00, 0x0600, 0x0200, 0x0000},
+  {0x0000, 0x0008, 0x001c, 0x0038, 0x0470, 0x06e0, 0x07c0, 0x0780, 0x07c0, 0x07e0, 0x0000, 0x0000, 0x0000},
+  {0x0000, 0x0030, 0x0030, 0x0060, 0x0060, 0x00c0, 0x00c0, 0x0180, 0x01b0, 0x0fe0, 0x07c0, 0x0380, 0x0100},
+  {0x0000, 0x00c0, 0x00c0, 0x00c0, 0x00c0, 0x00c0, 0x00c0, 0x00c0, 0x07f8, 0x03f0, 0x01e0, 0x01e0, 0x00c0},
+  {0x0000, 0x0180, 0x0180, 0x00c0, 0x00c0, 0x0060, 0x0060, 0x0030, 0x01b0, 0x00fe, 0x007c, 0x0038, 0x0010},
+  {0x0000, 0x0000, 0x0400, 0x0e00, 0x0700, 0x0388, 0x01d8, 0x00f8, 0x0078, 0x00f8, 0x01f8, 0x0000, 0x0000},
+  {0x0000, 0x0000, 0x0000, 0x0000, 0x0c10, 0x0f18, 0x03cc, 0x00fe, 0x003f, 0x000e, 0x000c, 0x0008, 0x0000},
+  {0x0000, 0x0000, 0x0000, 0x0010, 0x0018, 0x001e, 0x0fff, 0x0fff, 0x001e, 0x0018, 0x0010, 0x0000, 0x0000},
+  {0x0000, 0x0008, 0x000c, 0x000e, 0x003f, 0x00fe, 0x03cc, 0x0f18, 0x0c10, 0x0000, 0x0000, 0x0000, 0x0000},
+  {0x0000, 0x0000, 0x0000, 0x00fc, 0x007c, 0x003c, 0x007c, 0x00ec, 0x01c4, 0x0380, 0x0700, 0x0200, 0x0000},
+  {0x0010, 0x0038, 0x007c, 0x00fe, 0x01b0, 0x0030, 0x0060, 0x0060, 0x00c0, 0x00c0, 0x0180, 0x0180, 0x0000},
+};
+
+// Bearing arrow centered on ac, pointing along (dxp, dyp) with y north. Pre-drawn frames keep
+// diagonal arrows crisp.
 static void draw_arrow(GContext *ctx, GPoint ac, int32_t dxp, int32_t dyp, GColor color) {
-  int32_t len = isqrt(dxp * dxp + dyp * dyp);
-  int32_t ux = len ? dxp * 64 / len : 0, uy = len ? -dyp * 64 / len : -64;  // 64 = 1.0
-  GPoint tip = GPoint(ac.x + ux * 7 / 64, ac.y + uy * 7 / 64);
-  GPoint tail = GPoint(ac.x - ux * 6 / 64, ac.y - uy * 6 / 64);
-  GPoint hl = GPoint(tip.x + (-ux * 5 - uy * 4) / 64, tip.y + (-uy * 5 + ux * 4) / 64);
-  GPoint hr = GPoint(tip.x + (-ux * 5 + uy * 4) / 64, tip.y + (-uy * 5 - ux * 4) / 64);
-  graphics_context_set_antialiased(ctx, false);
+  while (dxp > 32767 || dxp < -32767 || dyp > 32767 || dyp < -32767) { dxp /= 2; dyp /= 2; }
+  int32_t a = (dxp || dyp) ? atan2_lookup((int16_t)dxp, (int16_t)dyp) : 0;  // clockwise from north
+  if (a < 0) { a += TRIG_MAX_ANGLE; }
+  int k = (int)((a * 16 + TRIG_MAX_ANGLE / 2) / TRIG_MAX_ANGLE) % 16;
   graphics_context_set_stroke_color(ctx, color);
-  graphics_context_set_stroke_width(ctx, 2);
-  graphics_draw_line(ctx, tail, tip);
-  graphics_context_set_stroke_width(ctx, 1);
-  graphics_draw_line(ctx, tip, hl);
-  graphics_draw_line(ctx, tip, hr);
+  draw_bits(ctx, ARROW_BITS[k], 13, GPoint(ac.x - 6, ac.y - 6));
 }
 
 // Everything the readout shows about the highlighted plane.
@@ -608,7 +679,7 @@ static int heart_item(GContext *ctx, int x, int y, bool draw) {
   if (draw) {
     graphics_context_set_stroke_color(ctx, GColorLightGray);
     graphics_context_set_text_color(ctx, GColorLightGray);
-    draw_bits(ctx, HEART_BITS, 9, GPoint(x, y + 4));
+    draw_bits(ctx, HEART_BITS, 9, GPoint(x, y + 3));
     graphics_draw_text(ctx, hb, s_font_tiny, GRect(x + 11, y, tw + 4, 14), GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
   return 11 + tw;
@@ -623,7 +694,7 @@ static int steps_item(GContext *ctx, int x, int y, bool draw) {
   if (draw) {
     graphics_context_set_stroke_color(ctx, GColorLightGray);
     graphics_context_set_text_color(ctx, GColorLightGray);
-    draw_bits(ctx, SHOE_BITS, 8, GPoint(x, y + 5));
+    draw_bits(ctx, SHOE_BITS, 8, GPoint(x, y + 3));
     graphics_draw_text(ctx, sb, s_font_tiny, GRect(x + 14, y, tw + 4, 14), GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
   return 14 + tw;
@@ -751,7 +822,7 @@ static void draw_bands(GContext *ctx, GRect b) {
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   // Source and plane count (or a warning): top-right of the map, inside the circle, as on Time 2.
   int stw = status_item(ctx, 0, 0, false);
-  status_item(ctx, 228 - stw, TOP_H - 2, true);
+  status_item(ctx, 228 - stw, TOP_H + 1, true);
 
   Readout r;
   if (!readout(&r)) {
@@ -805,7 +876,7 @@ static void draw_bands(GContext *ctx, GRect b) {
   graphics_draw_text(ctx, dline, s_font_tiny, GRect(w - 83, 14, 80, 14), GTextOverflowModeFill, GTextAlignmentRight, NULL);
   // Map's top-right corner: source and plane count, or a warning.
   int sw = status_item(ctx, 0, 0, false);
-  status_item(ctx, w - 3 - sw, TOP_H - 2, true);
+  status_item(ctx, w - 3 - sw, TOP_H + 1, true);  // 3 px below the top bar line
 
   Readout r;
   if (!readout(&r)) {
@@ -889,6 +960,7 @@ static void inbox(DictionaryIterator *it, void *ctx) {
   if ((t = dict_find(it, MESSAGE_KEY_SHOW_HR))) { s_show_hr = t->value->int32; persist_write_int(P_HR, s_show_hr); }
   if ((t = dict_find(it, MESSAGE_KEY_SHOW_STEPS))) { s_show_steps = t->value->int32; persist_write_int(P_STEPS, s_show_steps); }
   if ((t = dict_find(it, MESSAGE_KEY_RANGE_LABEL))) { s_range_label = t->value->int32; persist_write_int(P_RANGE_LABEL, s_range_label); }
+  if ((t = dict_find(it, MESSAGE_KEY_LIGHT_SECS)) && t->value->int32 >= 0) { s_light_secs = t->value->int32; persist_write_int(P_LIGHT, s_light_secs); }
   if ((t = dict_find(it, MESSAGE_KEY_RADIUS_NM)) && t->value->int32 > 0 && !s_zoom_timer) {
     s_radius_nm = t->value->int32;
     s_mpp10 = s_radius_nm * 18520 / MAP_R;
@@ -1123,11 +1195,12 @@ static void tick(struct tm *t, TimeUnits changed) {
 
 static void light_off(void *data) { s_light_timer = NULL; light_enable(false); }
 
-// The system backlight timeout is short; hold the light for LIGHT_MS so the map is readable.
+// The system backlight timeout is short; hold the light for the chosen time so the map is readable.
 static void light_hold(void) {
+  if (s_light_secs <= 0) { return; }
   light_enable(true);
-  if (s_light_timer) { app_timer_reschedule(s_light_timer, LIGHT_MS); }
-  else { s_light_timer = app_timer_register(LIGHT_MS, light_off, NULL); }
+  if (s_light_timer) { app_timer_reschedule(s_light_timer, s_light_secs * 1000); }
+  else { s_light_timer = app_timer_register(s_light_secs * 1000, light_off, NULL); }
 }
 
 static void tap(AccelAxisType axis, int32_t dir) {
@@ -1165,6 +1238,7 @@ static void init(void) {
   if (persist_exists(P_HR)) { s_show_hr = persist_read_int(P_HR); }
   if (persist_exists(P_STEPS)) { s_show_steps = persist_read_int(P_STEPS); }
   if (persist_exists(P_RANGE_LABEL)) { s_range_label = persist_read_int(P_RANGE_LABEL); }
+  if (persist_exists(P_LIGHT)) { s_light_secs = persist_read_int(P_LIGHT); }
   if (s_interval < 0) { s_interval = 60; }
   if (s_live_secs < 0) { s_live_secs = 10; }
   if (s_radius_nm <= 0) { s_radius_nm = 10; }

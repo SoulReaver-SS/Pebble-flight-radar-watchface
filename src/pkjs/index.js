@@ -44,6 +44,7 @@ function settings() {
     pmKey: String(pick('CFG_PM_KEY', '')).trim(),  // blank = OpenFreeMap
     interval: (function (v) { return isNaN(v) ? 60 : v; })(parseInt(pick('CFG_INTERVAL', '60'), 10)),  // 0 = off
     live: (function (v) { return isNaN(v) ? 10 : v; })(parseInt(pick('CFG_LIVE', '10'), 10)),  // 0 = off
+    light: (function (v) { return isNaN(v) ? 10 : v; })(parseInt(pick('CFG_LIGHT', '10'), 10)),  // 0 = system default
     night: on(pick('CFG_NIGHT', false)),
     nightFrom: parseInt(pick('CFG_NIGHT_FROM', '23'), 10),
     nightTo: parseInt(pick('CFG_NIGHT_TO', '7'), 10),
@@ -62,7 +63,7 @@ function settings() {
     watchlist: String(pick('CFG_WATCHLIST', '')).trim(),
     radiusNm: parseInt(pick('CFG_RADIUS', '10'), 10) || 10,
     roads: parseInt(pick('CFG_ROADS', '1'), 10),
-    ring: pick('CFG_RING', true) !== false && pick('CFG_RING', true) !== 0,
+    ring: pick('CFG_RING', false) !== false && pick('CFG_RING', false) !== 0,
     touchZoom: zoomMode(pick('CFG_TOUCH_ZOOM', 'up')),
     locMode: String(pick('CFG_LOC_MODE', 'gps')),
     preset: String(pick('CFG_PRESET', 'sj')),
@@ -118,6 +119,7 @@ function sendConfig() {
   d[keys.RADIUS_NM] = cfg.radiusNm;
   d[keys.TOUCH_ZOOM] = cfg.touchZoom;
   d[keys.LIVE_SECS] = cfg.live;
+  d[keys.LIGHT_SECS] = cfg.light;
   d[keys.NIGHT_FROM] = cfg.night ? cfg.nightFrom : -1;
   d[keys.NIGHT_TO] = cfg.night ? cfg.nightTo : -1;
   d[keys.LABELS] = cfg.labels ? 1 : 0;

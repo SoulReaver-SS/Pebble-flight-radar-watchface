@@ -28,7 +28,8 @@ Emulator screenshots; heart rate and steps show sample values there because the 
 - Background refresh every 1, 2, 5, 10, 15 or 30 minutes, 1 hour (default), or off, with an optional overnight pause. Faster refreshes and longer live windows use more battery
 - Top bar: heart rate and steps today on the left (Quiet Time icon in front when it is on), the time centered, an Android-style battery and the date on the right. Heart rate, steps and battery can each be turned off
 - Data source and plane count in the map's top-right corner (Wingbits logo, or LOL, FI, RX for adsb.lol, adsb.fi and your receiver); warnings and alerts show there in orange
-- Range ring, with an optional range label (off by default)
+- Optional range ring and range label (both off by default)
+- Backlight after a wrist flick: system default, 3, 5 or 10 s (default)
 - Opt-in alerts with a vibration: emergency squawks (7500, 7600, 7700), low passes overhead, military aircraft, helicopters, and a watchlist of callsigns or registrations
 - Center on GPS, a preset city or airport (Bay Area and global metros), a ZIP/postal code, or coordinates
 - Range from 1 to 100 nm; side streets and taxiways appear at 1-2 nm

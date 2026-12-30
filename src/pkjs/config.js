@@ -83,6 +83,16 @@ module.exports = [
         ]
       },
       {
+        type: 'select', messageKey: 'CFG_LIGHT', label: 'Backlight after a wrist flick', defaultValue: '10',
+        description: 'Keeps the light on so the map is readable. The backlight is one of the biggest battery drains.',
+        options: [
+          { label: 'System default', value: '0' },
+          { label: '3 seconds', value: '3' },
+          { label: '5 seconds', value: '5' },
+          { label: '10 seconds', value: '10' }
+        ]
+      },
+      {
         type: 'select', messageKey: 'CFG_INTERVAL', label: 'In the background, refresh every', defaultValue: '60',
         description: 'How often the map updates while you are not looking. Faster refreshes drain the watch and phone battery more.',
         options: [
@@ -142,7 +152,7 @@ module.exports = [
       { type: 'toggle', messageKey: 'CFG_HR', label: 'Heart rate in the top bar', defaultValue: true,
         description: 'Needs Health turned on in the Pebble app. Hidden on watches without a heart rate sensor.' },
       { type: 'toggle', messageKey: 'CFG_STEPS', label: 'Steps today in the top bar', defaultValue: true },
-      { type: 'toggle', messageKey: 'CFG_RING', label: 'Range ring', defaultValue: true },
+      { type: 'toggle', messageKey: 'CFG_RING', label: 'Range ring', defaultValue: false },
       { type: 'toggle', messageKey: 'CFG_RANGE_LABEL', label: 'Range label on the map (like 10NM)', defaultValue: false },
       { type: 'toggle', messageKey: 'CFG_GROUND', label: 'Hide aircraft on the ground', defaultValue: true }
     ]

@@ -1,7 +1,7 @@
 {
   "name": "flight-radar",
   "author": "SoulReaver-SS",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "keywords": [
     "pebble-app"
   ],
@@ -81,7 +81,9 @@
       "CFG_HR",
       "CFG_STEPS",
       "RANGE_LABEL",
-      "CFG_RANGE_LABEL"
+      "CFG_RANGE_LABEL",
+      "LIGHT_SECS",
+      "CFG_LIGHT"
     ],
     "resources": {
       "media": [
